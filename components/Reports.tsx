@@ -282,6 +282,177 @@ const getGradeCategoryLabel = (
   return translationKey ? t(translationKey) : categoryKey;
 };
 
+// =================================================================================
+// ✅ ثوابت ودوال حساب نسبة انتشار الإتقان في الامتحان النهائي (الجدول 8)
+// =================================================================================
+const FINAL_EXAM_MASTERY_THRESHOLD = 30;
+
+const MASTERY_JUDGMENT_SCALE = [
+  {
+    code: 1,
+    label: 'متميّز',
+    rangeLabel: '70% فأكثر',
+    min: 70,
+    bgHex: '#15803d',
+    softBgHex: '#dcfce7',
+    textHex: '#ffffff',
+    softTextHex: '#14532d',
+    borderHex: '#15803d',
+    recommendation:
+      'تحقق مستوى متميّز في انتشار الإتقان (70% فأكثر)؛ يوصى باستدامة الأداء وتفعيل البرامج الإثرائية ونقل أثر الممارسات التدريسية الناجحة بين الشعب.'
+  },
+  {
+    code: 2,
+    label: 'جيّد',
+    rangeLabel: '60% إلى ما دون 70%',
+    min: 60,
+    bgHex: '#84cc16',
+    softBgHex: '#ecfccb',
+    textHex: '#ffffff',
+    softTextHex: '#365314',
+    borderHex: '#65a30d',
+    recommendation:
+      'مستوى انتشار الإتقان جيّد؛ يوصى بتقديم أنشطة تعزيزية مركّزة للطلبة القريبين من درجة الإتقان (25–29) للارتقاء إلى فئة التميّز (70% فأكثر).'
+  },
+  {
+    code: 3,
+    label: 'ملائم',
+    rangeLabel: '50% إلى ما دون 60%',
+    min: 50,
+    bgHex: '#facc15',
+    softBgHex: '#fef9c3',
+    textHex: '#111827',
+    softTextHex: '#713f12',
+    borderHex: '#ca8a04',
+    recommendation:
+      'مستوى انتشار الإتقان ملائم؛ يوصى بتحليل فقرات الامتحان النهائي الأقل إتقاناً وتكثيف التدريبات الصفية الموجهة لرفع النسبة.'
+  },
+  {
+    code: 4,
+    label: 'غير ملائم',
+    rangeLabel: '40% إلى ما دون 50%',
+    min: 40,
+    bgHex: '#fb923c',
+    softBgHex: '#ffedd5',
+    textHex: '#ffffff',
+    softTextHex: '#7c2d12',
+    borderHex: '#ea580c',
+    recommendation:
+      'مستوى انتشار الإتقان غير ملائم؛ يتطلب إعداد خطة علاجية محددة الأهداف والزمن ومراجعة أساليب التقويم التكويني والتواصل الدوري مع أولياء الأمور.'
+  },
+  {
+    code: 5,
+    label: 'تحتاج إلى تدخل سريع',
+    rangeLabel: 'أقل من 40%',
+    min: 0,
+    bgHex: '#dc2626',
+    softBgHex: '#fee2e2',
+    textHex: '#ffffff',
+    softTextHex: '#7f1d1d',
+    borderHex: '#dc2626',
+    recommendation:
+      'النتيجة تحتاج إلى تدخل سريع (أقل من 40%)؛ يوصى ببناء خطة معالجة عاجلة بالتنسيق مع إدارة المدرسة والمشرف التربوي، وتشخيص فجوات التعلم الأساسية فوراً.'
+  }
+] as const;
+
+const getMasteryJudgment = (rawRate: number) => {
+  if (rawRate >= 70) return MASTERY_JUDGMENT_SCALE[0];
+  if (rawRate >= 60) return MASTERY_JUDGMENT_SCALE[1];
+  if (rawRate >= 50) return MASTERY_JUDGMENT_SCALE[2];
+  if (rawRate >= 40) return MASTERY_JUDGMENT_SCALE[3];
+  return MASTERY_JUDGMENT_SCALE[4];
+};
+
+const toSafeNumericGrade = (value: any): number => {
+  if (value === null || value === undefined || value === '') return 0;
+  const num = Number(String(value).replace(',', '.'));
+  return Number.isNaN(num) ? 0 : num;
+};
+
+// استخراج درجة الامتحان النهائي للطالب في فصل دراسي محدد (1 أو 2)
+const extractFinalExamScore = (
+  student: any,
+  semester: 1 | 2,
+  assessmentTools: any[]
+): number | null => {
+  const settings = getGradingSettings();
+  const configuredExamName = String(settings?.finalExamName || '').trim();
+  const finalToolPattern = /نهائي|نهائى|امتحان|الاختبار النهائي|final/i;
+
+  const matchingToolNames = new Set<string>();
+  if (configuredExamName) matchingToolNames.add(configuredExamName);
+  matchingToolNames.add('الامتحان النهائي');
+  matchingToolNames.add('Final Exam');
+
+  (Array.isArray(assessmentTools) ? assessmentTools : []).forEach((tool: any) => {
+    const name = String(tool?.name || tool?.title || '').trim();
+    if (!name) return;
+    const toolSem = tool?.semester ? String(tool.semester) : '';
+    const matchesSem = !toolSem || toolSem === String(semester);
+    if (matchesSem && (name === configuredExamName || finalToolPattern.test(name))) {
+      matchingToolNames.add(name);
+    }
+  });
+
+  const grades = Array.isArray(student?.grades) ? student.grades : [];
+  const matchingGrades = grades.filter((g: any) => {
+    const gSem = String(g?.semester || '1');
+    if (gSem !== String(semester)) return false;
+    const cat = String(g?.category || g?.toolName || g?.title || '').trim();
+    if (!cat) return false;
+    return matchingToolNames.has(cat) || finalToolPattern.test(cat);
+  });
+
+  if (matchingGrades.length === 0) return null;
+
+  return matchingGrades.reduce(
+    (sum: number, g: any) => sum + toSafeNumericGrade(g?.score),
+    0
+  );
+};
+
+// حساب كتلة الإتقان لمجموعة طلاب (شعبة واحدة أو جميع شعب المعلم)
+const computeMasteryBucket = (
+  studentsList: any[],
+  semester: 1 | 2 | 'final',
+  assessmentTools: any[]
+) => {
+  const safeList = Array.isArray(studentsList) ? studentsList : [];
+  const totalStudents = safeList.length;
+  let masteredCount = 0;
+
+  safeList.forEach(student => {
+    if (semester === 1 || semester === 2) {
+      const score = extractFinalExamScore(student, semester, assessmentTools);
+      if (score !== null && score >= FINAL_EXAM_MASTERY_THRESHOLD) {
+        masteredCount += 1;
+      }
+    } else {
+      const s1 = extractFinalExamScore(student, 1, assessmentTools);
+      const s2 = extractFinalExamScore(student, 2, assessmentTools);
+      if (s1 !== null && s2 !== null) {
+        if ((s1 + s2) / 2 >= FINAL_EXAM_MASTERY_THRESHOLD) masteredCount += 1;
+      } else if (s1 !== null && s1 >= FINAL_EXAM_MASTERY_THRESHOLD) {
+        masteredCount += 1;
+      } else if (s2 !== null && s2 >= FINAL_EXAM_MASTERY_THRESHOLD) {
+        masteredCount += 1;
+      }
+    }
+  });
+
+  const rawRate = totalStudents > 0 ? (masteredCount / totalStudents) * 100 : 0;
+  const rate = Number(rawRate.toFixed(1));
+
+  return {
+    totalStudents,
+    masteredCount,
+    notMasteredCount: Math.max(0, totalStudents - masteredCount),
+    rawRate,
+    rate,
+    judgment: getMasteryJudgment(rawRate)
+  };
+};
+
 // --- نافذة المعاينة (Print Preview Modal) ---
 const PrintPreviewModal: React.FC<{
   isOpen: boolean;
@@ -480,14 +651,18 @@ const PrintPreviewModal: React.FC<{
 // ✅ القوالب المحدثة (للتباعة)
 // =================================================================================
 
-// 💉 قالب طباعة الإحصائيات (محدث بالتفصيل للفصول)
+// 💉 قالب طباعة الإحصائيات المطور (يدعم وضعي الشعبة الواحدة وجميع شعب المعلم + نسبة الإتقان والجدول 8)
 const AnalyticsTemplate = ({
   data,
   teacherInfo,
   targetClass,
+  targetGrade = 'all',
   reportScope
 }: any) => {
   const { t, dir, language } = useApp();
+
+  const isAllClassesMode = !targetClass || targetClass === 'all';
+  const isAllTeacherClassesMode = isAllClassesMode && (!targetGrade || targetGrade === 'all');
 
   const date = new Date().toLocaleDateString(
     language === 'ar' ? 'ar-EG' : 'en-US'
@@ -518,56 +693,478 @@ const AnalyticsTemplate = ({
     completedCount: 0
   };
 
+  const totalStudents = data?.totalStudents || 0;
+
   const completedCount =
     reportScope === 'final'
       ? selectedData.completedCount || 0
-      : data.totalStudents;
+      : totalStudents;
+
+  const baseCount = completedCount > 0 ? completedCount : 0;
 
   const average =
-    reportScope === 'final'
-      ? completedCount > 0
-        ? Math.round(selectedData.totalScore / completedCount)
-        : 0
-      : data.totalStudents > 0
-        ? Math.round(selectedData.totalScore / data.totalStudents)
-        : 0;
+    baseCount > 0 ? Math.round((selectedData.totalScore || 0) / baseCount) : 0;
 
   const getStudentScore = (student: any) => {
-    if (reportScope === 'final') return student.final;
-    return student.score;
+    if (reportScope === 'final') return Number(student.final || 0);
+    return Number(student.score || 0);
   };
 
-  const getAllStudentsInScope = () => {
-    return GRADE_CATEGORIES.flatMap(cat => {
-      const list = selectedData[cat.key] || [];
-      return list.map((s: any) => ({
-        ...s,
-        categoryLabel: getGradeCategoryLabel(cat.key, t)
-      }));
-    });
-  };
+  const allStudentsInScope = GRADE_CATEGORIES.flatMap(cat => {
+    const list = selectedData[cat.key] || [];
+    return list.map((s: any) => ({
+      ...s,
+      categoryKey: cat.key,
+      categoryLabel: getGradeCategoryLabel(cat.key, t)
+    }));
+  });
 
-  const topStudent = [...getAllStudentsInScope()].sort(
-    (a, b) => Number(getStudentScore(b) || 0) - Number(getStudentScore(a) || 0)
+  const hasStudentClassColumn =
+    isAllClassesMode && allStudentsInScope.some((s: any) => Boolean(s.className));
+
+  // 1. المؤشرات التربوية الأساسية (KPIs)
+  const scoresList = allStudentsInScope.map(s => getStudentScore(s));
+  const highestScore = scoresList.length > 0 ? Math.max(...scoresList) : 0;
+  const lowestScore = scoresList.length > 0 ? Math.min(...scoresList) : 0;
+
+  const countA = (selectedData.A || []).length;
+  const countB = (selectedData.B || []).length;
+  const countD = (selectedData.D || []).length;
+  const countF = (selectedData.F || []).length;
+
+  const passCount = Math.max(0, baseCount - countF);
+  const excellenceCount = countA + countB;
+  const remedialCount = countD + countF;
+
+  const passRate = baseCount > 0 ? Math.round((passCount / baseCount) * 100) : 0;
+  const excellenceRate =
+    baseCount > 0 ? Math.round((excellenceCount / baseCount) * 100) : 0;
+  const remedialRate =
+    baseCount > 0 ? Math.round((remedialCount / baseCount) * 100) : 0;
+
+  const topStudent = [...allStudentsInScope].sort(
+    (a, b) => getStudentScore(b) - getStudentScore(a)
   )[0];
 
-  const renderBar = (
-    count: number,
-    total: number,
-    color: string,
-    label: string
+  // 2. بيانات نسبة انتشار الإتقان للامتحان النهائي (≥ 30) على المستويين
+  const emptyMasteryBucket = {
+    totalStudents: 0,
+    masteredCount: 0,
+    notMasteredCount: 0,
+    rawRate: 0,
+    rate: 0,
+    judgment: getMasteryJudgment(0)
+  };
+
+  const masteryThreshold =
+    data?.mastery?.threshold ?? FINAL_EXAM_MASTERY_THRESHOLD;
+
+  const masteryScopeData = data?.mastery?.[reportScope] || {
+    currentScope: emptyMasteryBucket,
+    allClasses: emptyMasteryBucket,
+    byClass: [],
+    allByClass: []
+  };
+
+  const allClassesMastery = masteryScopeData.allClasses || emptyMasteryBucket;
+  const masteryByClass: any[] =
+    (masteryScopeData.byClass && masteryScopeData.byClass.length > 0
+      ? masteryScopeData.byClass
+      : masteryScopeData.allByClass) || [];
+
+  // في وضع جميع شعب المعلم نستخدم الإجمالي الكلي لجميع الشعب؛ وفي وضع الشعبة/الصف نستخدم النطاق الحالي
+  const activeMastery = isAllTeacherClassesMode
+    ? allClassesMastery
+    : masteryScopeData.currentScope ||
+      masteryByClass.find(c => c.className === targetClass) ||
+      emptyMasteryBucket;
+
+  // مقارنة إتقان النطاق الحالي بمتوسط جميع شعب المعلم
+  const classVsAllDelta = Number(
+    (activeMastery.rawRate - allClassesMastery.rawRate).toFixed(1)
+  );
+
+  // مقارنة إتقان الفصل الدراسي الأول مقابل الثاني (للتقرير النهائي)
+  const getSemesterMasteryForActiveScope = (semKey: 'sem1' | 'sem2') => {
+    const semObj = data?.mastery?.[semKey];
+    if (!semObj) return emptyMasteryBucket;
+    if (isAllTeacherClassesMode) return semObj.allClasses || emptyMasteryBucket;
+    return (
+      semObj.currentScope ||
+      semObj.byClass?.find((c: any) => c.className === targetClass) ||
+      emptyMasteryBucket
+    );
+  };
+
+  const sem1ActiveMastery = getSemesterMasteryForActiveScope('sem1');
+  const sem2ActiveMastery = getSemesterMasteryForActiveScope('sem2');
+  const masterySemDelta = Number(
+    (sem2ActiveMastery.rawRate - sem1ActiveMastery.rawRate).toFixed(1)
+  );
+
+  // استخراج الشعب المتميّزة والشعب المحتاجة لمعالجة أو تدخل سريع
+  const distinguishedClasses = masteryByClass.filter(c => c.judgment?.code === 1);
+  const urgentClasses = masteryByClass.filter(
+    c => c.judgment?.code === 4 || c.judgment?.code === 5
+  );
+  const bestMasteryClass = [...masteryByClass].sort(
+    (a, b) => b.rawRate - a.rawRate
+  )[0];
+
+  // 3. إحصائيات مقارنة الفصلين في الدرجات (للتقرير النهائي فقط)
+  const sem1CohortAvg =
+    reportScope === 'final' && allStudentsInScope.length > 0
+      ? Math.round(
+          allStudentsInScope.reduce((acc, s) => acc + Number(s.sem1 || 0), 0) /
+            allStudentsInScope.length
+        )
+      : 0;
+
+  const sem2CohortAvg =
+    reportScope === 'final' && allStudentsInScope.length > 0
+      ? Math.round(
+          allStudentsInScope.reduce((acc, s) => acc + Number(s.sem2 || 0), 0) /
+            allStudentsInScope.length
+        )
+      : 0;
+
+  const avgDelta = sem2CohortAvg - sem1CohortAvg;
+
+  const mostImprovedStudent =
+    reportScope === 'final'
+      ? [...allStudentsInScope]
+          .map(s => ({ ...s, diff: Number(s.sem2 || 0) - Number(s.sem1 || 0) }))
+          .filter(s => s.diff > 0)
+          .sort((a, b) => b.diff - a.diff)[0]
+      : null;
+
+  const scopeDescriptor = isAllTeacherClassesMode
+    ? `جميع شعب المعلم (${masteryByClass.length} شعب)`
+    : isAllClassesMode
+      ? `جميع شعب ${t('gradePrefix')} ${targetGrade} (${masteryByClass.length} شعب)`
+      : `شعبة (${targetClass})`;
+
+  // دالة تقسيم القوائم لمنع قصّ الجداول في صفحات A4
+  const chunkArray = <T,>(arr: T[], size: number): T[][] => {
+    const chunks: T[][] = [];
+    for (let i = 0; i < arr.length; i += size) {
+      chunks.push(arr.slice(i, i + size));
+    }
+    return chunks;
+  };
+
+  const ROWS_PER_PAGE = 22;
+
+  // مكون المخطط الدائري (SVG Donut Chart)
+  const renderDonutChart = (
+    pct: number,
+    label: string,
+    customColor?: string
   ) => {
+    const radius = 36;
+    const circumference = 2 * Math.PI * radius;
+    const clampedPct = Math.max(0, Math.min(100, pct));
+    const offset = circumference - (clampedPct / 100) * circumference;
+    const strokeColor =
+      customColor ||
+      (pct >= 85
+        ? '#16a34a'
+        : pct >= 70
+          ? '#2563eb'
+          : pct >= 50
+            ? '#d97706'
+            : '#dc2626');
+
+    return (
+      <div className="flex flex-col items-center justify-center">
+        <svg width="96" height="96" viewBox="0 0 96 96">
+          <circle
+            cx="48"
+            cy="48"
+            r={radius}
+            fill="none"
+            stroke="#e2e8f0"
+            strokeWidth="10"
+          />
+          <circle
+            cx="48"
+            cy="48"
+            r={radius}
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth="10"
+            strokeDasharray={circumference}
+            strokeDashoffset={offset}
+            strokeLinecap="round"
+            transform="rotate(-90 48 48)"
+          />
+          <text
+            x="48"
+            y="45"
+            textAnchor="middle"
+            dominantBaseline="central"
+            fill="#0f172a"
+            fontSize="15.5"
+            fontWeight="900"
+          >
+            {pct}%
+          </text>
+          <text
+            x="48"
+            y="62"
+            textAnchor="middle"
+            fill="#475569"
+            fontSize="8"
+            fontWeight="700"
+          >
+            {label}
+          </text>
+        </svg>
+      </div>
+    );
+  };
+
+  // مقياس بصري خماسي لنسبة انتشار الإتقان وفق الجدول (8)
+  const renderMasteryScaleBar = (rate: number) => {
+    const clamped = Math.max(0, Math.min(100, rate));
+    const zones = [
+      { width: 40, color: '#dc2626' },
+      { width: 10, color: '#fb923c' },
+      { width: 10, color: '#facc15' },
+      { width: 10, color: '#84cc16' },
+      { width: 30, color: '#15803d' }
+    ];
+
+    return (
+      <div className="w-full mt-2" dir="ltr">
+        <div className="relative h-3.5 rounded-full overflow-hidden flex border border-slate-800">
+          {zones.map((z, i) => (
+            <div
+              key={i}
+              style={{ width: `${z.width}%`, backgroundColor: z.color }}
+              className="h-full"
+            />
+          ))}
+          <div
+            style={{ left: `${clamped}%` }}
+            className="absolute top-0 bottom-0 w-1 bg-slate-950"
+          />
+        </div>
+        <div className="flex justify-between text-[8px] font-bold text-slate-600 mt-1">
+          <span>0%</span>
+          <span>40%</span>
+          <span>50%</span>
+          <span>60%</span>
+          <span>70% (تميّز)</span>
+          <span>100%</span>
+        </div>
+      </div>
+    );
+  };
+
+  // مخطط أعمدة نسب الإتقان لكل شعبة مقارنة بجميع شعب المعلم (SVG)
+  const renderClassMasteryChart = () => {
+    const items = [
+      ...masteryByClass.map(c => ({
+        label: c.className,
+        rate: c.rate,
+        color: c.judgment.bgHex,
+        code: c.judgment.code,
+        isHighlighted: !isAllClassesMode && c.className === targetClass,
+        isTotal: false
+      })),
+      {
+        label: 'جميع الشعب',
+        rate: allClassesMastery.rate,
+        color: allClassesMastery.judgment.bgHex,
+        code: allClassesMastery.judgment.code,
+        isHighlighted: isAllTeacherClassesMode,
+        isTotal: true
+      }
+    ];
+
+    if (items.length === 0) return null;
+
+    const chartHeight = 110;
+    const topPad = 18;
+    const colWidth = Math.max(54, Math.min(86, Math.floor(480 / items.length)));
+    const svgWidth = Math.max(460, items.length * colWidth + 44);
+    const y70 = topPad + chartHeight - Math.round((70 / 100) * chartHeight);
+    const y40 = topPad + chartHeight - Math.round((40 / 100) * chartHeight);
+
+    return (
+      <svg
+        viewBox={`0 0 ${svgWidth} ${chartHeight + topPad + 36}`}
+        className="w-full h-auto"
+      >
+        <line
+          x1="30"
+          y1={y70}
+          x2={svgWidth - 10}
+          y2={y70}
+          stroke="#15803d"
+          strokeWidth="1.2"
+          strokeDasharray="4 3"
+        />
+        <text x="26" y={y70 + 3} textAnchor="end" fontSize="8.5" fontWeight="800" fill="#15803d">
+          70%
+        </text>
+
+        <line
+          x1="30"
+          y1={y40}
+          x2={svgWidth - 10}
+          y2={y40}
+          stroke="#dc2626"
+          strokeWidth="1"
+          strokeDasharray="3 3"
+        />
+        <text x="26" y={y40 + 3} textAnchor="end" fontSize="8.5" fontWeight="800" fill="#dc2626">
+          40%
+        </text>
+
+        <line
+          x1="30"
+          y1={topPad + chartHeight}
+          x2={svgWidth - 10}
+          y2={topPad + chartHeight}
+          stroke="#0f172a"
+          strokeWidth="1.2"
+        />
+
+        {items.map((item, idx) => {
+          const barW = Math.min(34, colWidth - 18);
+          const x = 36 + idx * colWidth + (colWidth - barW) / 2;
+          const barH = Math.max(3, Math.round((item.rate / 100) * chartHeight));
+          const y = topPad + chartHeight - barH;
+
+          return (
+            <g key={idx}>
+              <rect
+                x={x}
+                y={y}
+                width={barW}
+                height={barH}
+                rx="4"
+                fill={item.color}
+                stroke={item.isHighlighted || item.isTotal ? '#0f172a' : 'none'}
+                strokeWidth={item.isHighlighted ? '2.2' : item.isTotal ? '1.5' : '0'}
+              />
+              <text
+                x={x + barW / 2}
+                y={y - 4}
+                textAnchor="middle"
+                fontSize="9"
+                fontWeight="900"
+                fill="#0f172a"
+              >
+                {item.rate}%
+              </text>
+              <text
+                x={x + barW / 2}
+                y={topPad + chartHeight + 14}
+                textAnchor="middle"
+                fontSize="9"
+                fontWeight={item.isHighlighted || item.isTotal ? '900' : '700'}
+                fill="#0f172a"
+              >
+                {item.label}
+              </text>
+              <text
+                x={x + barW / 2}
+                y={topPad + chartHeight + 26}
+                textAnchor="middle"
+                fontSize="8"
+                fontWeight="800"
+                fill="#475569"
+              >
+                (رمز {item.code})
+              </text>
+            </g>
+          );
+        })}
+      </svg>
+    );
+  };
+
+  // مكون مقارنة الفصلين بالأعمدة المزدوجة (SVG Grouped Bar Chart)
+  const renderSemesterComparisonChart = () => {
+    const sem1Data = data?.sem1 || {};
+    const sem2Data = data?.sem2 || {};
+
+    const counts = GRADE_CATEGORIES.map(cat => ({
+      key: cat.key,
+      label: getGradeCategoryLabel(cat.key, t),
+      s1: (sem1Data[cat.key] || []).length,
+      s2: (sem2Data[cat.key] || []).length
+    }));
+
+    const maxVal = Math.max(1, ...counts.flatMap(c => [c.s1, c.s2]));
+    const chartHeight = 82;
+    const groupWidth = 96;
+    const svgWidth = counts.length * groupWidth;
+
+    return (
+      <div className="w-full">
+        <div className="flex justify-center items-center gap-6 mb-1.5 text-[10px] font-bold">
+          <div className="flex items-center gap-1.5">
+            <span className="inline-block w-3 h-3 rounded-sm" style={{ backgroundColor: '#2563eb' }} />
+            <span>{t('semester1TotalShort') || 'الفصل الأول'}</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="inline-block w-3 h-3 rounded-sm" style={{ backgroundColor: '#10b981' }} />
+            <span>{t('semester2TotalShort') || 'الفصل الثاني'}</span>
+          </div>
+        </div>
+
+        <svg viewBox={`0 0 ${svgWidth} ${chartHeight + 32}`} className="w-full h-auto">
+          <line
+            x1="10"
+            y1={chartHeight + 12}
+            x2={svgWidth - 10}
+            y2={chartHeight + 12}
+            stroke="#94a3b8"
+            strokeWidth="1"
+          />
+          {counts.map((item, idx) => {
+            const xBase = idx * groupWidth + 20;
+            const h1 = Math.round((item.s1 / maxVal) * (chartHeight - 10));
+            const h2 = Math.round((item.s2 / maxVal) * (chartHeight - 10));
+            const y1 = chartHeight + 12 - h1;
+            const y2 = chartHeight + 12 - h2;
+
+            return (
+              <g key={item.key}>
+                <rect x={xBase} y={y1} width="22" height={Math.max(h1, 2)} rx="3" fill="#2563eb" />
+                <text x={xBase + 11} y={y1 - 3} textAnchor="middle" fontSize="9" fontWeight="800" fill="#1e3a8a">
+                  {item.s1}
+                </text>
+                <rect x={xBase + 28} y={y2} width="22" height={Math.max(h2, 2)} rx="3" fill="#10b981" />
+                <text x={xBase + 39} y={y2 - 3} textAnchor="middle" fontSize="9" fontWeight="800" fill="#065f46">
+                  {item.s2}
+                </text>
+                <text x={xBase + 25} y={chartHeight + 27} textAnchor="middle" fontSize="10" fontWeight="900" fill="#0f172a">
+                  {item.label}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+    );
+  };
+
+  const renderBar = (count: number, total: number, color: string, label: string) => {
     const pct = total > 0 ? Math.round((count / total) * 100) : 0;
 
     return (
-      <div className="mb-3 text-[11px]">
-        <div className="flex justify-between font-bold mb-1">
+      <div className="mb-2 text-[10.5px]">
+        <div className="flex justify-between font-bold mb-0.5">
           <span>{label}</span>
           <span>
             {count} {t('studentsCountWord')} ({pct}%)
           </span>
         </div>
-
         <div className="w-full bg-gray-200 h-2.5 rounded-full overflow-hidden">
           <div className={`h-full ${color}`} style={{ width: `${pct}%` }} />
         </div>
@@ -575,12 +1172,10 @@ const AnalyticsTemplate = ({
     );
   };
 
-  const renderHeader = () => (
+  const renderHeader = (pageSubLabel?: string) => (
     <div className="print-header">
-      <div className="flex justify-between items-start gap-4 mb-5">
-        <div
-          className={`text-${dir === 'rtl' ? 'right' : 'left'} text-[12px] font-bold leading-7 w-1/3`}
-        >
+      <div className="flex justify-between items-start gap-4">
+        <div className={`text-${dir === 'rtl' ? 'right' : 'left'} text-[11px] font-bold leading-6 w-1/3`}>
           <p>{t('sultanateOfOman')}</p>
           <p>{t('ministryOfEducation')}</p>
           <p>
@@ -592,22 +1187,24 @@ const AnalyticsTemplate = ({
           {teacherInfo?.ministryLogo && (
             <img
               src={teacherInfo.ministryLogo}
-              className="h-14 object-contain mx-auto mb-2"
+              className="h-12 object-contain mx-auto mb-1.5"
+              alt="Logo"
             />
           )}
-
-          <h1 className="text-[19px] font-black text-black">
+          <h1 className="text-[16px] font-black text-black leading-tight">
             {scopeTitle}
           </h1>
+          {pageSubLabel && (
+            <p className="text-[10px] font-bold text-slate-600 mt-1">
+              {pageSubLabel}
+            </p>
+          )}
         </div>
 
-        <div
-          className={`text-${dir === 'rtl' ? 'left' : 'right'} text-[12px] font-bold leading-7 w-1/3`}
-        >
+        <div className={`text-${dir === 'rtl' ? 'left' : 'right'} text-[11px] font-bold leading-6 w-1/3`}>
           <p>{t('subjectLabel')} {teacherInfo?.subject || '........'}</p>
           <p>
-            {t('classLabelTemplate')}{' '}
-            {targetClass === 'all' ? t('allSelectedClasses') : targetClass}
+            {t('classLabelTemplate')} {scopeDescriptor}
           </p>
           <p>{t('dateLabel')} {date}</p>
         </div>
@@ -615,24 +1212,38 @@ const AnalyticsTemplate = ({
     </div>
   );
 
+  // تقسيم جدول الشعب في حال كان لدى المعلم عدد شعب كبير جداً (أكثر من 10 شعب)
+  const masteryClassChunks = chunkArray(masteryByClass, 10);
+
   return (
-    <div className="w-full text-black bg-white official-report" dir={dir} data-pdf-paged-document="true">
+    <div
+      className="w-full text-black bg-white official-report"
+      dir={dir}
+      data-pdf-paged-document="true"
+    >
       <style>
         {`
-          .official-report {
+          .official-report, .official-report * {
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
             font-family: Tajawal, Arial, sans-serif;
+          }
+
+          .official-report {
             background: #ffffff;
             color: #000000;
           }
 
           .print-page {
             width: 210mm;
-            min-height: 297mm;
-            padding: 16mm 14mm 18mm 14mm;
+            height: 297mm;
+            padding: 12mm 14mm 13mm 14mm;
             box-sizing: border-box;
             background: #ffffff;
             page-break-after: always;
-            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            position: relative;
           }
 
           .print-page:last-child {
@@ -641,45 +1252,57 @@ const AnalyticsTemplate = ({
 
           .print-header {
             border-bottom: 2px solid #111827;
-            padding-bottom: 8mm;
-            margin-bottom: 9mm;
+            padding-bottom: 4.5mm;
+            margin-bottom: 5mm;
+            flex-shrink: 0;
           }
 
           .report-card {
             border: 1.5px solid #111827;
             border-radius: 10px;
-            padding: 8px;
+            padding: 6px 8px;
             background: #f8fafc;
+          }
+
+          .kpi-pill {
+            border: 1px solid #cbd5e1;
+            border-radius: 8px;
+            padding: 5px 8px;
+            background: #ffffff;
           }
 
           .report-table {
             width: 100%;
             border-collapse: collapse;
-            font-size: 11px;
-            margin-top: 6mm;
+            font-size: 10.5px;
+            margin-top: 2.5mm;
           }
 
           .report-table th {
             border: 1px solid #111827;
             background: #f1f5f9;
             color: #111827;
-            padding: 7px;
+            padding: 5.5px;
             font-weight: 900;
           }
 
           .report-table td {
             border: 1px solid #111827;
-            padding: 6px;
+            padding: 5px 6px;
             vertical-align: middle;
           }
 
+          .report-table tbody tr:nth-child(even) {
+            background: #f8fafc;
+          }
+
           .section-title {
-            font-size: 15px;
+            font-size: 13.5px;
             font-weight: 900;
             border-bottom: 2px solid #111827;
             display: inline-block;
-            padding-bottom: 4px;
-            margin-bottom: 8px;
+            padding-bottom: 3px;
+            margin-bottom: 6px;
           }
 
           .avoid-break {
@@ -692,75 +1315,188 @@ const AnalyticsTemplate = ({
               size: A4 portrait;
               margin: 0;
             }
-
-            .print-page {
-              page-break-after: always;
-            }
-
-            .print-page:last-child {
-              page-break-after: auto;
-            }
           }
         `}
       </style>
 
-      {/* صفحة الملخص */}
+      {/* ==================== الصفحة 1: الملخص الإحصائي والمؤشرات التربوية ==================== */}
       <section className="print-page" data-pdf-page="true">
-        {renderHeader()}
+        {renderHeader(
+          isAllTeacherClassesMode
+            ? 'الملخص الإحصائي الشامل لجميع الشعب التي يدرسها المعلم'
+            : `الملخص الإحصائي والمؤشرات التربوية — ${scopeDescriptor}`
+        )}
 
-        <div className="grid grid-cols-4 gap-3 text-center mb-8">
+        {/* البطاقات الرئيسية (5 بطاقات تشمل نسبة إتقان النهائي وحكم الجدول 8) */}
+        <div className="grid grid-cols-5 gap-2 text-center mb-3">
           <div className="report-card">
-            <p className="text-[10px] font-bold">{t('analyticsTotalStudents')}</p>
-            <p className="font-black text-xl">{data.totalStudents}</p>
+            <p className="text-[9.5px] font-bold text-slate-600">{t('analyticsTotalStudents')}</p>
+            <p className="font-black text-lg text-slate-900">{totalStudents}</p>
           </div>
 
           <div className="report-card">
-            <p className="text-[10px] font-bold">{t('analyticsReportAverage')}</p>
-            <p className="font-black text-xl">{average}</p>
+            <p className="text-[9.5px] font-bold text-slate-600">{t('analyticsReportAverage')}</p>
+            <p className="font-black text-lg text-blue-900">{average}</p>
           </div>
 
-          <div className="report-card">
-            <p className="text-[10px] font-bold">{t('analyticsCompletedResults')}</p>
-            <p className="font-black text-xl">
-              {reportScope === 'final' ? completedCount : data.totalStudents}
+          <div className="report-card bg-emerald-50 border-emerald-700">
+            <p className="text-[9.5px] font-bold text-emerald-800">نسبة النجاح</p>
+            <p className="font-black text-lg text-emerald-900">{passRate}%</p>
+          </div>
+
+          <div
+            className="report-card"
+            style={{
+              backgroundColor: activeMastery.judgment.softBgHex,
+              borderColor: activeMastery.judgment.borderHex
+            }}
+          >
+            <p
+              className="text-[9px] font-bold"
+              style={{ color: activeMastery.judgment.softTextHex }}
+            >
+              إتقان النهائي (≥{masteryThreshold})
             </p>
+            <p
+              className="font-black text-lg leading-tight"
+              style={{ color: activeMastery.judgment.softTextHex }}
+            >
+              {activeMastery.rate}%
+            </p>
+            <span
+              className="inline-block text-[8px] font-black px-1.5 py-0.5 rounded mt-0.5"
+              style={{
+                backgroundColor: activeMastery.judgment.bgHex,
+                color: activeMastery.judgment.textHex
+              }}
+            >
+              {activeMastery.judgment.label} ({activeMastery.judgment.code})
+            </span>
           </div>
 
-          <div className="report-card bg-amber-50">
-            <p className="text-[10px] font-bold text-amber-800">
-              {t('analyticsTopStudent')}
-            </p>
-            <p className="font-black text-[12px] text-amber-900 truncate">
+          <div className="report-card bg-amber-50 border-amber-700">
+            <p className="text-[9.5px] font-bold text-amber-800">{t('analyticsTopStudent')}</p>
+            <p className="font-black text-[10.5px] text-amber-900 truncate mt-1">
               {topStudent?.name || '-'}
             </p>
           </div>
         </div>
 
-        <div className="border border-black rounded-xl p-5 avoid-break">
-          <h2 className="text-center font-black text-base mb-5">
+        {/* شريط المؤشرات التربوية التفصيلية */}
+        <div className="grid grid-cols-3 gap-2 mb-3 text-center">
+          <div className="kpi-pill">
+            <p className="text-[9px] font-bold text-slate-600">نسبة الإجادة (أ + ب)</p>
+            <p className="font-black text-xs text-emerald-700">
+              {excellenceRate}%{' '}
+              <span className="text-[9.5px] font-bold text-slate-500">
+                ({excellenceCount} طالب)
+              </span>
+            </p>
+          </div>
+
+          <div className="kpi-pill">
+            <p className="text-[9px] font-bold text-slate-600">يحتاجون خطة علاجية (د + هـ)</p>
+            <p className="font-black text-xs text-rose-700">
+              {remedialRate}%{' '}
+              <span className="text-[9.5px] font-bold text-slate-500">
+                ({remedialCount} طالب)
+              </span>
+            </p>
+          </div>
+
+          <div className="kpi-pill">
+            <p className="text-[9px] font-bold text-slate-600">نطاق الدرجات (أدنى – أعلى)</p>
+            <p className="font-black text-xs text-slate-900">
+              {lowestScore} – {highestScore}
+            </p>
+          </div>
+        </div>
+
+        {/* توزيع التقديرات + مخططان دائريان (نسبة النجاح + نسبة الإتقان) */}
+        <div className="border border-slate-900 rounded-xl p-3.5 mb-3 avoid-break">
+          <h2 className="text-center font-black text-xs mb-2.5">
             {t('analyticsDistributionByGrade')}
           </h2>
 
-          {GRADE_CATEGORIES.map(cat => (
-            <React.Fragment key={cat.key}>
-              {renderBar(
-                (selectedData[cat.key] || []).length,
-                reportScope === 'final'
-                  ? completedCount || data.totalStudents
-                  : data.totalStudents,
-                cat.bar,
-                getGradeCategoryLabel(cat.key, t)
-              )}
-            </React.Fragment>
-          ))}
+          <div className="flex items-center gap-4">
+            <div className="w-1/3 border-l border-slate-200 pl-2 grid grid-cols-2 gap-1">
+              <div className="flex flex-col items-center">
+                {renderDonutChart(passRate, 'النجاح')}
+                <p className="text-[8.5px] font-bold text-slate-600">
+                  {passCount}/{baseCount}
+                </p>
+              </div>
+              <div className="flex flex-col items-center">
+                {renderDonutChart(
+                  activeMastery.rate,
+                  'الإتقان',
+                  activeMastery.judgment.bgHex
+                )}
+                <p className="text-[8.5px] font-bold text-slate-600">
+                  {activeMastery.masteredCount}/{activeMastery.totalStudents}
+                </p>
+              </div>
+            </div>
+
+            <div className="w-2/3">
+              {GRADE_CATEGORIES.map(cat => (
+                <React.Fragment key={cat.key}>
+                  {renderBar(
+                    (selectedData[cat.key] || []).length,
+                    baseCount || totalStudents,
+                    cat.bar,
+                    getGradeCategoryLabel(cat.key, t)
+                  )}
+                </React.Fragment>
+              ))}
+            </div>
+          </div>
         </div>
 
+        {/* مقارنة الفصلين (تظهر في التقرير النهائي فقط) */}
+        {reportScope === 'final' && (
+          <div className="border border-slate-900 rounded-xl p-3 mb-2.5 avoid-break bg-slate-50/50">
+            <div className="flex justify-between items-center mb-1.5 border-b border-slate-200 pb-1.5">
+              <h2 className="font-black text-[11.5px] text-slate-900">
+                مقارنة الأداء التحصيلي بين الفصل الدراسي الأول والثاني
+              </h2>
+              <div className="flex items-center gap-2.5 text-[9.5px] font-black">
+                <span>ف1: {sem1CohortAvg}</span>
+                <span>ف2: {sem2CohortAvg}</span>
+                <span
+                  className={`px-2 py-0.5 rounded ${
+                    avgDelta > 0
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : avgDelta < 0
+                        ? 'bg-rose-100 text-rose-800'
+                        : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  {avgDelta > 0 ? `+${avgDelta} ↑` : avgDelta < 0 ? `${avgDelta} ↓` : 'مستقر —'}
+                </span>
+              </div>
+            </div>
+
+            {renderSemesterComparisonChart()}
+
+            {mostImprovedStudent && (
+              <div className="mt-1.5 pt-1.5 border-t border-slate-200 flex justify-between items-center text-[10px] font-bold">
+                <span className="text-emerald-800">
+                  ★ الطالب الأكثر تطوراً: <strong className="font-black">{mostImprovedStudent.name}</strong>
+                </span>
+                <span className="bg-emerald-100 text-emerald-900 px-2 py-0.5 rounded font-black">
+                  +{mostImprovedStudent.diff} درجة
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* تنبيه غير المكتملين في التقرير النهائي */}
         {reportScope === 'final' && selectedData.incomplete?.length > 0 && (
-          <div className="mt-8 border border-orange-400 bg-orange-50 rounded-xl p-4 avoid-break">
-            <h3 className="font-black text-orange-800 text-sm mb-2">
-              {t('importantNote')}
-            </h3>
-            <p className="text-xs font-bold leading-6">
+          <div className="border border-orange-400 bg-orange-50 rounded-xl p-2.5 avoid-break">
+            <h3 className="font-black text-orange-800 text-[11px] mb-0.5">{t('importantNote')}</h3>
+            <p className="text-[10px] font-bold leading-5">
               {t('analyticsIncompleteNoticePrefix')} {selectedData.incomplete.length}{' '}
               {t('analyticsIncompleteNoticeSuffix')}
             </p>
@@ -768,22 +1504,385 @@ const AnalyticsTemplate = ({
         )}
       </section>
 
-      {/* صفحات التفاصيل حسب التقدير */}
+      {/* ==================== الصفحة 2: تحليل انتشار نسب الإتقان (وضع الشعبة الواحدة / جميع شعب المعلم) ==================== */}
+      <section className="print-page" data-pdf-page="true">
+        {renderHeader(
+          isAllTeacherClassesMode
+            ? `تحليل نسب انتشار الإتقان لجميع شعب المعلم (درجة ${masteryThreshold} فأكثر في الامتحان النهائي)`
+            : `تحليل نسبة انتشار الإتقان لـ ${scopeDescriptor} مقارنةً بجميع شعب المعلم`
+        )}
+
+        {/* التخطيط الديناميكي حسب الوضع المختار */}
+        {isAllTeacherClassesMode ? (
+          <div
+            className="border-2 rounded-xl p-3.5 mb-3"
+            style={{
+              backgroundColor: allClassesMastery.judgment.softBgHex,
+              borderColor: allClassesMastery.judgment.borderHex
+            }}
+          >
+            <div className="flex justify-between items-center">
+              <div>
+                <p className="text-[10.5px] font-black text-slate-800">
+                  المستوى الكلي: جميع الفصول / الشعب التي يدرسها المعلم ({masteryByClass.length} شعب)
+                </p>
+                <div className="flex items-baseline gap-3 mt-1">
+                  <span
+                    className="font-black text-3xl"
+                    style={{ color: allClassesMastery.judgment.softTextHex }}
+                  >
+                    {allClassesMastery.rate}%
+                  </span>
+                  <span className="text-xs font-bold text-slate-700">
+                    المتقنون (≥{masteryThreshold}): <strong>{allClassesMastery.masteredCount}</strong> من أصل{' '}
+                    <strong>{allClassesMastery.totalStudents}</strong> طالب
+                  </span>
+                </div>
+              </div>
+
+              <div className="text-center">
+                <span
+                  className="inline-block px-3.5 py-1.5 rounded-lg text-sm font-black shadow-sm"
+                  style={{
+                    backgroundColor: allClassesMastery.judgment.bgHex,
+                    color: allClassesMastery.judgment.textHex
+                  }}
+                >
+                  {allClassesMastery.judgment.label}
+                </span>
+                <p className="text-[10px] font-black mt-1 text-slate-800">
+                  الرمز وفق الجدول (8): {allClassesMastery.judgment.code}
+                </p>
+              </div>
+            </div>
+            {renderMasteryScaleBar(allClassesMastery.rate)}
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-3 mb-3">
+            <div
+              className="border-2 rounded-xl p-3"
+              style={{
+                backgroundColor: activeMastery.judgment.softBgHex,
+                borderColor: activeMastery.judgment.borderHex
+              }}
+            >
+              <div className="flex justify-between items-start">
+                <div>
+                  <p className="text-[10px] font-black text-slate-800">
+                    المستوى الأول: {scopeDescriptor}
+                  </p>
+                  <p
+                    className="font-black text-2xl mt-0.5"
+                    style={{ color: activeMastery.judgment.softTextHex }}
+                  >
+                    {activeMastery.rate}%
+                  </p>
+                  <p className="text-[10px] font-bold text-slate-700 mt-0.5">
+                    المتقنون: {activeMastery.masteredCount} من {activeMastery.totalStudents} طالب
+                  </p>
+                </div>
+                <div className="text-center">
+                  <span
+                    className="inline-block px-2.5 py-1 rounded-lg text-xs font-black"
+                    style={{
+                      backgroundColor: activeMastery.judgment.bgHex,
+                      color: activeMastery.judgment.textHex
+                    }}
+                  >
+                    {activeMastery.judgment.label}
+                  </span>
+                  <p className="text-[9.5px] font-black mt-1 text-slate-700">
+                    الرمز: {activeMastery.judgment.code}
+                  </p>
+                </div>
+              </div>
+              {renderMasteryScaleBar(activeMastery.rate)}
+            </div>
+
+            <div
+              className="border-2 rounded-xl p-3"
+              style={{
+                backgroundColor: allClassesMastery.judgment.softBgHex,
+                borderColor: allClassesMastery.judgment.borderHex
+              }}
+            >
+              <div className="flex justify-between items-start">
+                <div>
+                  <p className="text-[10px] font-black text-slate-800">
+                    المستوى الثاني: جميع شعب المعلم ({(masteryScopeData.allByClass || masteryByClass).length} شعب)
+                  </p>
+                  <div className="flex items-baseline gap-2 mt-0.5">
+                    <p
+                      className="font-black text-2xl"
+                      style={{ color: allClassesMastery.judgment.softTextHex }}
+                    >
+                      {allClassesMastery.rate}%
+                    </p>
+                    <span
+                      className={`text-[9px] font-black px-1.5 py-0.5 rounded ${
+                        classVsAllDelta > 0
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : classVsAllDelta < 0
+                            ? 'bg-rose-100 text-rose-800'
+                            : 'bg-slate-200 text-slate-700'
+                      }`}
+                    >
+                      {classVsAllDelta > 0
+                        ? `النطاق +${classVsAllDelta}%`
+                        : classVsAllDelta < 0
+                          ? `النطاق ${classVsAllDelta}%`
+                          : 'مطابق للمتوسط'}
+                    </span>
+                  </div>
+                  <p className="text-[10px] font-bold text-slate-700 mt-0.5">
+                    المتقنون: {allClassesMastery.masteredCount} من {allClassesMastery.totalStudents} طالب
+                  </p>
+                </div>
+                <div className="text-center">
+                  <span
+                    className="inline-block px-2.5 py-1 rounded-lg text-xs font-black"
+                    style={{
+                      backgroundColor: allClassesMastery.judgment.bgHex,
+                      color: allClassesMastery.judgment.textHex
+                    }}
+                  >
+                    {allClassesMastery.judgment.label}
+                  </span>
+                  <p className="text-[9.5px] font-black mt-1 text-slate-700">
+                    الرمز: {allClassesMastery.judgment.code}
+                  </p>
+                </div>
+              </div>
+              {renderMasteryScaleBar(allClassesMastery.rate)}
+            </div>
+          </div>
+        )}
+
+        {/* شريط مقارنة إتقان الفصل الدراسي الأول مقابل الثاني (في التقرير النهائي فقط) */}
+        {reportScope === 'final' && (
+          <div className="border border-slate-900 rounded-xl p-2.5 mb-3 bg-slate-50 flex items-center justify-between text-[10.5px] font-bold">
+            <span>
+              إتقان الفصل الأول: <strong>{sem1ActiveMastery.rate}%</strong> ({sem1ActiveMastery.judgment.label} - رمز {sem1ActiveMastery.judgment.code})
+            </span>
+            <span>
+              إتقان الفصل الثاني: <strong>{sem2ActiveMastery.rate}%</strong> ({sem2ActiveMastery.judgment.label} - رمز {sem2ActiveMastery.judgment.code})
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded font-black ${
+                masterySemDelta > 0
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : masterySemDelta < 0
+                    ? 'bg-rose-100 text-rose-800'
+                    : 'bg-slate-200 text-slate-700'
+              }`}
+            >
+              التغير: {masterySemDelta > 0 ? `+${masterySemDelta}% ↑` : masterySemDelta < 0 ? `${masterySemDelta}% ↓` : '0% —'}
+            </span>
+          </div>
+        )}
+
+        {/* الرسم البياني المقارن لنسب الإتقان بين الشعب */}
+        <div className="border border-slate-900 rounded-xl p-3 mb-3 avoid-break">
+          <h2 className="text-center font-black text-xs mb-1">
+            مقارنة نسب انتشار الإتقان بين شعب المعلم والإجمالي العام
+          </h2>
+          {renderClassMasteryChart()}
+        </div>
+
+        {/* جدول تفصيل الشعب (الدفعة الأولى حتى 10 شعب) + صف الإجمالي العام */}
+        <div className="mb-2">
+          <h2 className="section-title">
+            جدول تفصيل نسب الإتقان والحكم وفق الجدول (8) حسب الشعب
+          </h2>
+          <table className="report-table">
+            <thead>
+              <tr>
+                <th className="text-right">الشعبة / المستوى</th>
+                <th className="w-16 text-center">الإجمالي</th>
+                <th className="w-20 text-center">المتقنون (≥{masteryThreshold})</th>
+                <th className="w-20 text-center">غير المتقنين</th>
+                <th className="w-20 text-center">نسبة الإتقان</th>
+                <th className="w-12 text-center">الرمز</th>
+                <th className="w-32 text-center">الحكم</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(masteryClassChunks[0] || []).map((cls: any, idx: number) => {
+                const isSelectedRow = !isAllClassesMode && cls.className === targetClass;
+                return (
+                  <tr
+                    key={idx}
+                    style={
+                      isSelectedRow
+                        ? { backgroundColor: '#dbeafe', fontWeight: 900 }
+                        : undefined
+                    }
+                  >
+                    <td className="font-bold text-right">
+                      {cls.className} {isSelectedRow ? '★' : ''}
+                    </td>
+                    <td className="text-center">{cls.totalStudents}</td>
+                    <td className="text-center font-bold text-emerald-800">{cls.masteredCount}</td>
+                    <td className="text-center text-slate-600">{cls.notMasteredCount}</td>
+                    <td className="text-center font-black">{cls.rate}%</td>
+                    <td className="text-center font-black">{cls.judgment.code}</td>
+                    <td className="text-center">
+                      <span
+                        className="inline-block w-full py-0.5 px-2 rounded font-black text-[10px]"
+                        style={{
+                          backgroundColor: cls.judgment.bgHex,
+                          color: cls.judgment.textHex
+                        }}
+                      >
+                        {cls.judgment.label}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+
+              {masteryClassChunks.length <= 1 && (
+                <tr style={{ backgroundColor: '#e2e8f0' }}>
+                  <td className="font-black text-right">الإجمالي الكلي (جميع شعب المعلم)</td>
+                  <td className="text-center font-black">{allClassesMastery.totalStudents}</td>
+                  <td className="text-center font-black">{allClassesMastery.masteredCount}</td>
+                  <td className="text-center font-black">{allClassesMastery.notMasteredCount}</td>
+                  <td className="text-center font-black">{allClassesMastery.rate}%</td>
+                  <td className="text-center font-black">{allClassesMastery.judgment.code}</td>
+                  <td className="text-center">
+                    <span
+                      className="inline-block w-full py-0.5 px-2 rounded font-black text-[10px]"
+                      style={{
+                        backgroundColor: allClassesMastery.judgment.bgHex,
+                        color: allClassesMastery.judgment.textHex
+                      }}
+                    >
+                      {allClassesMastery.judgment.label}
+                    </span>
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* مفتاح الجدول المرجعي (8) للحكم على انتشار نسب الإتقان */}
+        <div className="mt-auto border border-slate-400 rounded-lg p-2 bg-slate-50">
+          <p className="text-[9.5px] font-black text-slate-800 mb-1.5 text-center">
+            الجدول المرجعي (8): الحكم على انتشار نسب الإتقان
+          </p>
+          <div className="grid grid-cols-5 gap-1.5 text-center text-[8.5px] font-black">
+            {MASTERY_JUDGMENT_SCALE.map(item => (
+              <div
+                key={item.code}
+                className="rounded py-1 px-1"
+                style={{ backgroundColor: item.bgHex, color: item.textHex }}
+              >
+                <div>({item.code}) {item.label}</div>
+                <div className="opacity-95 text-[8px]">{item.rangeLabel}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* تكملة جدول الشعب تلقائياً إذا كان لدى المعلم أكثر من 10 شعب */}
+      {masteryClassChunks.slice(1).map((chunk, extraIdx, restArr) => (
+        <section
+          key={`mastery-extra-${extraIdx}`}
+          className="print-page"
+          data-pdf-page="true"
+        >
+          {renderHeader('تابع: تفصيل نسب انتشار الإتقان لجميع شعب المعلم')}
+          <h2 className="section-title">تابع جدول نسب الإتقان حسب الشعب</h2>
+          <table className="report-table">
+            <thead>
+              <tr>
+                <th className="text-right">الشعبة / المستوى</th>
+                <th className="w-16 text-center">الإجمالي</th>
+                <th className="w-20 text-center">المتقنون (≥{masteryThreshold})</th>
+                <th className="w-20 text-center">غير المتقنين</th>
+                <th className="w-20 text-center">نسبة الإتقان</th>
+                <th className="w-12 text-center">الرمز</th>
+                <th className="w-32 text-center">الحكم</th>
+              </tr>
+            </thead>
+            <tbody>
+              {chunk.map((cls: any, idx: number) => (
+                <tr key={idx}>
+                  <td className="font-bold text-right">{cls.className}</td>
+                  <td className="text-center">{cls.totalStudents}</td>
+                  <td className="text-center font-bold text-emerald-800">{cls.masteredCount}</td>
+                  <td className="text-center text-slate-600">{cls.notMasteredCount}</td>
+                  <td className="text-center font-black">{cls.rate}%</td>
+                  <td className="text-center font-black">{cls.judgment.code}</td>
+                  <td className="text-center">
+                    <span
+                      className="inline-block w-full py-0.5 px-2 rounded font-black text-[10px]"
+                      style={{
+                        backgroundColor: cls.judgment.bgHex,
+                        color: cls.judgment.textHex
+                      }}
+                    >
+                      {cls.judgment.label}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+              {extraIdx === restArr.length - 1 && (
+                <tr style={{ backgroundColor: '#e2e8f0' }}>
+                  <td className="font-black text-right">الإجمالي الكلي (جميع شعب المعلم)</td>
+                  <td className="text-center font-black">{allClassesMastery.totalStudents}</td>
+                  <td className="text-center font-black">{allClassesMastery.masteredCount}</td>
+                  <td className="text-center font-black">{allClassesMastery.notMasteredCount}</td>
+                  <td className="text-center font-black">{allClassesMastery.rate}%</td>
+                  <td className="text-center font-black">{allClassesMastery.judgment.code}</td>
+                  <td className="text-center">
+                    <span
+                      className="inline-block w-full py-0.5 px-2 rounded font-black text-[10px]"
+                      style={{
+                        backgroundColor: allClassesMastery.judgment.bgHex,
+                        color: allClassesMastery.judgment.textHex
+                      }}
+                    >
+                      {allClassesMastery.judgment.label}
+                    </span>
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </section>
+      ))}
+
+      {/* ==================== صفحات تفاصيل الطلاب (مقسمة ذكياً لمنع القص) ==================== */}
       {GRADE_CATEGORIES.map(cat => {
-        const studentsList = selectedData[cat.key] || [];
-        if (!studentsList || studentsList.length === 0) return null;
+        const studentsList = [...(selectedData[cat.key] || [])].sort(
+          (a, b) => getStudentScore(b) - getStudentScore(a)
+        );
+        if (studentsList.length === 0) return null;
 
-        return (
-          <section key={cat.key} className="print-page" data-pdf-page="true">
-            {renderHeader()}
+        const chunks = chunkArray(studentsList, ROWS_PER_PAGE);
 
-            <h2 className="section-title">
-              {t('studentsWithGrade')} {getGradeCategoryLabel(cat.key, t)}
-            </h2>
+        return chunks.map((chunk, pageIdx) => (
+          <section
+            key={`${cat.key}-page-${pageIdx}`}
+            className="print-page"
+            data-pdf-page="true"
+          >
+            {renderHeader(
+              chunks.length > 1
+                ? `${getGradeCategoryLabel(cat.key, t)} (صفحة ${pageIdx + 1} من ${chunks.length})`
+                : getGradeCategoryLabel(cat.key, t)
+            )}
 
-            <div className="flex justify-between text-xs font-bold mb-2">
-              <span>{t('countLabel')} {studentsList.length} {t('studentsCountWord')}</span>
-              <span>{scoreLabel}</span>
+            <div className="flex justify-between items-end mb-2">
+              <h2 className="section-title mb-0">
+                {t('studentsWithGrade')} {getGradeCategoryLabel(cat.key, t)}
+              </h2>
+              <span className="text-xs font-bold text-slate-700">
+                {t('countLabel')} {studentsList.length} {t('studentsCountWord')}
+              </span>
             </div>
 
             <table className="report-table">
@@ -793,12 +1892,14 @@ const AnalyticsTemplate = ({
                   <th className={`text-${dir === 'rtl' ? 'right' : 'left'}`}>
                     {t('studentNameLabel')}
                   </th>
+                  {hasStudentClassColumn && <th className="w-20 text-center">الشعبة</th>}
 
                   {reportScope === 'final' ? (
                     <>
-                      <th className="w-20 text-center">{t('semester1TotalShort')}</th>
-                      <th className="w-20 text-center">{t('semester2TotalShort')}</th>
-                      <th className="w-24 text-center">{t('finalAverageLabel')}</th>
+                      <th className="w-16 text-center">{t('semester1TotalShort')}</th>
+                      <th className="w-16 text-center">{t('semester2TotalShort')}</th>
+                      <th className="w-20 text-center">{t('finalAverageLabel')}</th>
+                      <th className="w-20 text-center">مؤشر التطور</th>
                     </>
                   ) : (
                     <th className="w-28 text-center">{scoreLabel}</th>
@@ -807,86 +1908,235 @@ const AnalyticsTemplate = ({
               </thead>
 
               <tbody>
-                {[...studentsList]
-                  .sort((a, b) =>
-                    Number(getStudentScore(b) || 0) -
-                    Number(getStudentScore(a) || 0)
-                  )
-                  .map((s, idx) => (
-                    <tr key={idx}>
-                      <td className="text-center">{idx + 1}</td>
-                      <td
-                        className={`font-bold text-${dir === 'rtl' ? 'right' : 'left'}`}
-                      >
+                {chunk.map((s: any, idx: number) => {
+                  const globalIdx = pageIdx * ROWS_PER_PAGE + idx + 1;
+                  const diff =
+                    reportScope === 'final'
+                      ? Number(s.sem2 || 0) - Number(s.sem1 || 0)
+                      : 0;
+
+                  return (
+                    <tr key={globalIdx}>
+                      <td className="text-center font-bold">{globalIdx}</td>
+                      <td className={`font-bold text-${dir === 'rtl' ? 'right' : 'left'}`}>
                         {s.name}
                       </td>
+                      {hasStudentClassColumn && (
+                        <td className="text-center font-bold text-slate-700">
+                          {s.className || '-'}
+                        </td>
+                      )}
 
                       {reportScope === 'final' ? (
                         <>
                           <td className="text-center">{s.sem1}</td>
                           <td className="text-center">{s.sem2}</td>
                           <td className="text-center font-black">{s.final}</td>
+                          <td className="text-center font-black">
+                            {diff > 0 ? (
+                              <span className="text-emerald-700">+{diff} ↑</span>
+                            ) : diff < 0 ? (
+                              <span className="text-rose-700">{diff} ↓</span>
+                            ) : (
+                              <span className="text-slate-500">0 —</span>
+                            )}
+                          </td>
                         </>
                       ) : (
                         <td className="text-center font-black">{s.score}</td>
                       )}
                     </tr>
-                  ))}
+                  );
+                })}
               </tbody>
             </table>
           </section>
-        );
+        ));
       })}
 
-      {/* صفحة غير مكتمل للنتيجة النهائية */}
-      {reportScope === 'final' && selectedData.incomplete?.length > 0 && (
-        <section className="print-page" data-pdf-page="true">
-          {renderHeader()}
+      {/* ==================== صفحات الطلاب غير المكتملين (مقسمة ذكياً) ==================== */}
+      {reportScope === 'final' &&
+        selectedData.incomplete?.length > 0 &&
+        chunkArray(selectedData.incomplete, ROWS_PER_PAGE).map((chunk, pageIdx, arr) => (
+          <section
+            key={`incomplete-page-${pageIdx}`}
+            className="print-page"
+            data-pdf-page="true"
+          >
+            {renderHeader(
+              arr.length > 1
+                ? `${t('studentsWithIncompleteResults')} (${pageIdx + 1}/${arr.length})`
+                : t('studentsWithIncompleteResults')
+            )}
 
-          <h2 className="section-title">{t('studentsWithIncompleteResults')}</h2>
+            <h2 className="section-title">{t('studentsWithIncompleteResults')}</h2>
 
-          <p className="text-xs font-bold mb-4 leading-6">
-            {t('incompleteResultsExplanation')}
-          </p>
+            <p className="text-xs font-bold mb-3 leading-6">
+              {t('incompleteResultsExplanation')}
+            </p>
 
-          <table className="report-table">
-            <thead>
-              <tr>
-                <th className="w-10 text-center">{t('numLabel')}</th>
-                <th className={`text-${dir === 'rtl' ? 'right' : 'left'}`}>
-                  {t('studentNameLabel')}
-                </th>
-                <th className="w-24 text-center">{t('semester1TotalShort')}</th>
-                <th className="w-24 text-center">{t('semester2TotalShort')}</th>
-                <th className="w-28 text-center">{t('statusLabel')}</th>
-              </tr>
-            </thead>
-
-            <tbody>
-              {selectedData.incomplete.map((s: any, idx: number) => (
-                <tr key={idx}>
-                  <td className="text-center">{idx + 1}</td>
-                  <td className={`font-bold text-${dir === 'rtl' ? 'right' : 'left'}`}>
-                    {s.name}
-                  </td>
-                  <td className="text-center">{s.sem1 ?? '-'}</td>
-                  <td className="text-center">{s.sem2 ?? '-'}</td>
-                  <td className="text-center font-black text-orange-700">
-                    {t('incompleteStatus')}
-                  </td>
+            <table className="report-table">
+              <thead>
+                <tr>
+                  <th className="w-10 text-center">{t('numLabel')}</th>
+                  <th className={`text-${dir === 'rtl' ? 'right' : 'left'}`}>
+                    {t('studentNameLabel')}
+                  </th>
+                  <th className="w-24 text-center">{t('semester1TotalShort')}</th>
+                  <th className="w-24 text-center">{t('semester2TotalShort')}</th>
+                  <th className="w-28 text-center">{t('statusLabel')}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-      )}
+              </thead>
 
-      {/* صفحة التوقيعات */}
+              <tbody>
+                {chunk.map((s: any, idx: number) => {
+                  const globalIdx = pageIdx * ROWS_PER_PAGE + idx + 1;
+                  return (
+                    <tr key={globalIdx}>
+                      <td className="text-center font-bold">{globalIdx}</td>
+                      <td className={`font-bold text-${dir === 'rtl' ? 'right' : 'left'}`}>
+                        {s.name}
+                      </td>
+                      <td className="text-center">{s.sem1 ?? '-'}</td>
+                      <td className="text-center">{s.sem2 ?? '-'}</td>
+                      <td className="text-center font-black text-orange-700">
+                        {t('incompleteStatus')}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </section>
+        ))}
+
+      {/* ==================== الصفحة الأخيرة: التوصيات التربوية وانعكاس حكم الإتقان والاعتماد ==================== */}
       <section className="print-page" data-pdf-page="true">
-        {renderHeader()}
+        {renderHeader('التوصيات التربوية وانعكاس نتائج الإتقان والاعتماد الرسمي')}
 
-        <div className="h-[185mm] flex flex-col justify-end">
-          <div className="flex justify-between items-end border-t-2 border-black pt-10 relative">
+        <div className="space-y-3.5 flex-1">
+          {/* بطاقة انعكاس حكم الإتقان على التوصية التربوية */}
+          <div
+            className="border-2 rounded-xl p-3.5"
+            style={{
+              backgroundColor: activeMastery.judgment.softBgHex,
+              borderColor: activeMastery.judgment.borderHex
+            }}
+          >
+            <div className="flex justify-between items-center mb-1.5">
+              <h2
+                className="font-black text-sm"
+                style={{ color: activeMastery.judgment.softTextHex }}
+              >
+                {isAllTeacherClassesMode
+                  ? 'الحكم العام على انتشار الإتقان لجميع شعب المعلم وانعكاسه التربوي'
+                  : `الحكم على انتشار الإتقان لـ ${scopeDescriptor} وانعكاسه التربوي`}
+              </h2>
+              <span
+                className="px-2.5 py-0.5 rounded font-black text-xs"
+                style={{
+                  backgroundColor: activeMastery.judgment.bgHex,
+                  color: activeMastery.judgment.textHex
+                }}
+              >
+                {activeMastery.judgment.label} (الرمز {activeMastery.judgment.code})
+              </span>
+            </div>
+
+            <p
+              className="text-xs font-bold leading-6"
+              style={{ color: activeMastery.judgment.softTextHex }}
+            >
+              {isAllTeacherClassesMode ? (
+                <>
+                  بلغت نسبة الإتقان في الامتحان النهائي (≥{masteryThreshold}) على مستوى جميع الشعب التي يدرسها المعلم{' '}
+                  <strong>{allClassesMastery.rate}%</strong> ({allClassesMastery.masteredCount} من أصل{' '}
+                  {allClassesMastery.totalStudents} طالب). {allClassesMastery.judgment.recommendation}
+                </>
+              ) : (
+                <>
+                  بلغت نسبة الإتقان في الامتحان النهائي (≥{masteryThreshold}) لـ <strong>{scopeDescriptor}</strong>{' '}
+                  <strong>{activeMastery.rate}%</strong>، مقابل <strong>{allClassesMastery.rate}%</strong> (
+                  {allClassesMastery.judgment.label}) على مستوى جميع شعب المعلم.{' '}
+                  {activeMastery.judgment.recommendation}
+                </>
+              )}
+            </p>
+          </div>
+
+          {/* تحليل تباين الشعب (يظهر في وضع جميع الشعب) */}
+          {isAllClassesMode && masteryByClass.length > 0 && (
+            <div className="border border-slate-900 rounded-xl p-3.5 bg-white">
+              <h2 className="font-black text-sm mb-2 border-b border-slate-300 pb-1.5">
+                تحليل تباين الشعب ({scopeDescriptor})
+              </h2>
+              <ul className="text-xs font-bold leading-7 list-disc pr-5 space-y-1">
+                {bestMasteryClass && (
+                  <li>
+                    أعلى شعبة في نسبة الإتقان: <strong>{bestMasteryClass.className}</strong> بنسبة{' '}
+                    <strong>{bestMasteryClass.rate}%</strong> ({bestMasteryClass.judgment.label}).
+                  </li>
+                )}
+                <li>
+                  الشعب الحاصلة على حكم «متميّز» (70% فأكثر):{' '}
+                  <strong>
+                    {distinguishedClasses.length > 0
+                      ? distinguishedClasses.map(c => `${c.className} (${c.rate}%)`).join('، ')
+                      : 'لا توجد شعب ضمن هذه الفئة حالياً'}
+                  </strong>
+                  .
+                </li>
+                <li>
+                  الشعب التي تتطلب خطة معالجة أو تدخلاً سريعاً (أقل من 50%):{' '}
+                  <strong className={urgentClasses.length > 0 ? 'text-rose-700' : 'text-emerald-700'}>
+                    {urgentClasses.length > 0
+                      ? urgentClasses
+                          .map(c => `${c.className} (${c.rate}% - ${c.judgment.label})`)
+                          .join('، ')
+                      : 'لا توجد شعب دون المستوى الملائم'}
+                  </strong>
+                  .
+                </li>
+              </ul>
+            </div>
+          )}
+
+          {/* ملخص القراءة التحصيلية الشاملة */}
+          <div className="border border-slate-900 rounded-xl p-3.5 bg-slate-50/60">
+            <h2 className="font-black text-sm mb-2 border-b border-slate-300 pb-1.5">
+              ملخص القراءة التربوية للنتائج
+            </h2>
+            <ul className="text-xs font-bold leading-7 list-disc pr-5 space-y-1">
+              <li>
+                بلغت نسبة النجاح العامة <strong>{passRate}%</strong> بمتوسط درجات عام <strong>{average}</strong>.
+              </li>
+              <li>
+                حقق <strong>{excellenceCount}</strong> طالباً مستوى الإجادة (أ، ب) بنسبة{' '}
+                <strong>{excellenceRate}%</strong>، بينما حقق <strong>{activeMastery.masteredCount}</strong> طالباً
+                درجة الإتقان (≥{masteryThreshold}) في الامتحان النهائي.
+              </li>
+              <li>
+                يحتاج <strong>{remedialCount}</strong> طالباً (فئة د، هـ) بنسبة <strong>{remedialRate}%</strong> إلى
+                متابعة ضمن الخطة العلاجية وتواصل دوري مع ولي الأمر.
+              </li>
+            </ul>
+          </div>
+
+          <div className="border border-slate-900 rounded-xl p-3.5">
+            <h2 className="font-black text-sm mb-2 border-b border-slate-300 pb-1.5">
+              ملاحظات وتوصيات المعلم / المشرف التربوي
+            </h2>
+            <div className="space-y-5 pt-1">
+              <div className="border-b border-dashed border-slate-400 h-5" />
+              <div className="border-b border-dashed border-slate-400 h-5" />
+              <div className="border-b border-dashed border-slate-400 h-5" />
+            </div>
+          </div>
+        </div>
+
+        {/* التوقيعات والختم */}
+        <div className="mt-auto pt-6">
+          <div className="flex justify-between items-end border-t-2 border-black pt-7 relative">
             <div className="text-center w-1/3">
               <p className="font-bold text-sm mb-10">{t('subjectTeacherLabel')}</p>
               <p className="font-black text-base">
@@ -1623,7 +2873,7 @@ const ClassReportsTemplate = ({ students, teacherInfo, reportScope, assessmentTo
                                 {groupedPosBehaviors.visible.map((item, idx) => (
                                   <div key={idx} className="flex justify-between items-center gap-2 border-b border-black/30 pb-1 last:border-0 text-xs">
                                       <div className="flex items-center gap-1.5 min-w-0">
-                                        <span className="font-bold text-black leading-relaxed">{item.label}</span>
+                                          <span className="font-bold text-black leading-relaxed">{item.label}</span>
                                           {item.count > 1 && (
                                             <span className="shrink-0 bg-emerald-100 border border-emerald-700 text-emerald-900 px-1.5 py-0.5 rounded text-[10px] font-black" dir="ltr">
                                               ×{item.count}
@@ -2098,6 +3348,7 @@ const [analyticsPrintScope, setAnalyticsPrintScope] = useState<'sem1' | 'sem2' |
         data={analyticsData}
         teacherInfo={teacherInfo}
         targetClass={analyticsClass}
+        targetGrade={analyticsGrade}
         reportScope={analyticsPrintScope}
       />
     )
@@ -2116,106 +3367,181 @@ const [analyticsPrintScope, setAnalyticsPrintScope] = useState<'sem1' | 'sem2' |
     setSelectedCertStudents(prev => prev.includes(id) ? prev.filter(sid => sid !== id) : [...prev, id]);
   };
 
-  // 💉 محرك الإحصائيات المحدث (تخزين بيانات الطلاب للتفاصيل والطباعة)
+  // 💉 محرك الإحصائيات المحدث (يدعم وضعي الشعبة الواحدة وجميع شعب المعلم + نسبة الإتقان والجدول 8)
   const analyticsData = useMemo(() => {
-      const targetStudents = safeStudents.filter(s => analyticsClass === 'all' || (Array.isArray(s?.classes) && s.classes.includes(analyticsClass)));
-      
-     const stats: any = {
-  totalStudents: targetStudents.length,
-  sem1: { A: [], B: [], C: [], D: [], F: [], totalScore: 0 },
-  sem2: { A: [], B: [], C: [], D: [], F: [], totalScore: 0 },
-  final: {
-    A: [],
-    B: [],
-    C: [],
-    D: [],
-    F: [],
-    incomplete: [],
-    totalScore: 0,
-    completedCount: 0
-  },
-  topStudent: { name: '-', score: 0 }
-};
+    const gradeClasses = getClassesForGrade(analyticsGrade);
+    const gradeClassesSet = new Set(gradeClasses);
 
-      if (targetStudents.length === 0) return stats;
+    const targetStudents = safeStudents.filter(s => {
+      const studentClasses = Array.isArray(s?.classes) ? s.classes : [];
+      if (analyticsClass !== 'all') {
+        return studentClasses.includes(analyticsClass);
+      }
+      if (analyticsGrade !== 'all') {
+        return studentClasses.some(c => gradeClassesSet.has(c)) || s?.grade === analyticsGrade;
+      }
+      return true;
+    });
 
-      const safeTools = Array.isArray(assessmentTools) ? assessmentTools : [];
-      const totalPossibleScore = getGradingSettings()?.totalScore || 100;
+    const buildMasterySummary = () => {
+      const allClassesMap = new Map<string, any[]>();
+      safeStudents.forEach(student => {
+        const clsName =
+          Array.isArray(student?.classes) && student.classes.length > 0
+            ? student.classes[0]
+            : 'غير محدد';
+        if (!allClassesMap.has(clsName)) allClassesMap.set(clsName, []);
+        allClassesMap.get(clsName)!.push(student);
+      });
 
-      const getCat = (sc: number) => {
-          const p = (sc / totalPossibleScore) * 100;
-          if (p >= 90) return 'A';
-          if (p >= 80) return 'B';
-          if (p >= 65) return 'C';
-          if (p >= 50) return 'D';
-          return 'F';
+      const scopedClassesMap = new Map<string, any[]>();
+      if (analyticsGrade !== 'all') {
+        allClassesMap.forEach((list, clsName) => {
+          if (gradeClassesSet.has(clsName)) {
+            scopedClassesMap.set(clsName, list);
+          }
+        });
+      }
+
+      const activeClassesMap =
+        analyticsGrade !== 'all' && scopedClassesMap.size > 0
+          ? scopedClassesMap
+          : allClassesMap;
+
+      const buildScopeMastery = (sem: 1 | 2 | 'final') => ({
+        currentScope: computeMasteryBucket(targetStudents, sem, assessmentTools),
+        allClasses: computeMasteryBucket(safeStudents, sem, assessmentTools),
+        byClass: Array.from(activeClassesMap.entries())
+          .sort(([a], [b]) => a.localeCompare(b, 'ar'))
+          .map(([className, list]) => ({
+            className,
+            ...computeMasteryBucket(list, sem, assessmentTools)
+          })),
+        allByClass: Array.from(allClassesMap.entries())
+          .sort(([a], [b]) => a.localeCompare(b, 'ar'))
+          .map(([className, list]) => ({
+            className,
+            ...computeMasteryBucket(list, sem, assessmentTools)
+          }))
+      });
+
+      return {
+        threshold: FINAL_EXAM_MASTERY_THRESHOLD,
+        sem1: buildScopeMastery(1),
+        sem2: buildScopeMastery(2),
+        final: buildScopeMastery('final')
       };
+    };
 
-      targetStudents.forEach(student => {
-          const sem1Grades = (student.grades || []).filter((g: any) => (g.semester || '1') === '1');
-          const sem2Grades = (student.grades || []).filter((g: any) => (g.semester || '1') === '2');
-          
-          let s1Total = 0;
-          let s2Total = 0;
-          
-          safeTools.forEach((t: any) => {
-              const g1 = sem1Grades.find((r: any) => String(r.category || '').trim() === String(t.name || '').trim());
-              if (g1) s1Total += (Number(g1.score) || 0);
-              
-              const g2 = sem2Grades.find((r: any) => String(r.category || '').trim() === String(t.name || '').trim());
-              if (g2) s2Total += (Number(g2.score) || 0);
-          });
+    const stats: any = {
+      totalStudents: targetStudents.length,
+      sem1: { A: [], B: [], C: [], D: [], F: [], totalScore: 0 },
+      sem2: { A: [], B: [], C: [], D: [], F: [], totalScore: 0 },
+      final: {
+        A: [],
+        B: [],
+        C: [],
+        D: [],
+        F: [],
+        incomplete: [],
+        totalScore: 0,
+        completedCount: 0
+      },
+      topStudent: { name: '-', score: 0 },
+      mastery: buildMasterySummary()
+    };
 
-       const hasSem1Grades = sem1Grades.length > 0;
-const hasSem2Grades = sem2Grades.length > 0;
+    if (targetStudents.length === 0) return stats;
 
-stats.sem1[getCat(s1Total)].push({
-  name: student.name,
-  score: s1Total
-});
-stats.sem1.totalScore += s1Total;
+    const safeTools = Array.isArray(assessmentTools) ? assessmentTools : [];
+    const totalPossibleScore = getGradingSettings()?.totalScore || 100;
 
-stats.sem2[getCat(s2Total)].push({
-  name: student.name,
-  score: s2Total
-});
-stats.sem2.totalScore += s2Total;
+    const getCat = (sc: number) => {
+      const p = (sc / totalPossibleScore) * 100;
+      if (p >= 90) return 'A';
+      if (p >= 80) return 'B';
+      if (p >= 65) return 'C';
+      if (p >= 50) return 'D';
+      return 'F';
+    };
 
-/**
- * النتيجة النهائية لا تُحسب إلا عند وجود الفصلين.
- * حتى لا يظهر الطالب ضعيفًا بسبب فصل غير مرصود.
- */
-if (hasSem1Grades && hasSem2Grades) {
-  const fAvg = Math.min(
-    totalPossibleScore,
-    Math.round((s1Total + s2Total) / 2)
-  );
+    targetStudents.forEach(student => {
+      const studentClassName =
+        Array.isArray(student?.classes) && student.classes.length > 0
+          ? student.classes[0]
+          : '';
+      const sem1Grades = (student.grades || []).filter((g: any) => (g.semester || '1') === '1');
+      const sem2Grades = (student.grades || []).filter((g: any) => (g.semester || '1') === '2');
 
-  stats.final[getCat(fAvg)].push({
-    name: student.name,
-    sem1: s1Total,
-    sem2: s2Total,
-    final: fAvg
-  });
+      let s1Total = 0;
+      let s2Total = 0;
 
-  stats.final.totalScore += fAvg;
-  stats.final.completedCount += 1;
+      safeTools.forEach((tool: any) => {
+        const g1 = sem1Grades.find(
+          (r: any) => String(r.category || '').trim() === String(tool.name || '').trim()
+        );
+        if (g1) s1Total += toSafeNumericGrade(g1.score);
 
-  if (fAvg > stats.topStudent.score) {
-    stats.topStudent = { name: student.name, score: fAvg };
-  }
-} else {
-  stats.final.incomplete.push({
-    name: student.name,
-    sem1: hasSem1Grades ? s1Total : null,
-    sem2: hasSem2Grades ? s2Total : null,
-    final: null
-  }); 
-}
-}); // ⬅️ أضفنا هذا السطر لإغلاق حلقة forEach المفقودة
-                
-     return stats;
-  }, [safeStudents, analyticsClass, assessmentTools]);
+        const g2 = sem2Grades.find(
+          (r: any) => String(r.category || '').trim() === String(tool.name || '').trim()
+        );
+        if (g2) s2Total += toSafeNumericGrade(g2.score);
+      });
+
+      const hasSem1Grades = sem1Grades.length > 0;
+      const hasSem2Grades = sem2Grades.length > 0;
+
+      stats.sem1[getCat(s1Total)].push({
+        name: student.name,
+        className: studentClassName,
+        score: s1Total
+      });
+      stats.sem1.totalScore += s1Total;
+
+      stats.sem2[getCat(s2Total)].push({
+        name: student.name,
+        className: studentClassName,
+        score: s2Total
+      });
+      stats.sem2.totalScore += s2Total;
+
+      /**
+       * النتيجة النهائية لا تُحسب إلا عند وجود الفصلين.
+       * حتى لا يظهر الطالب ضعيفًا بسبب فصل غير مرصود.
+       */
+      if (hasSem1Grades && hasSem2Grades) {
+        const fAvg = Math.min(
+          totalPossibleScore,
+          Math.round((s1Total + s2Total) / 2)
+        );
+
+        stats.final[getCat(fAvg)].push({
+          name: student.name,
+          className: studentClassName,
+          sem1: s1Total,
+          sem2: s2Total,
+          final: fAvg
+        });
+
+        stats.final.totalScore += fAvg;
+        stats.final.completedCount += 1;
+
+        if (fAvg > stats.topStudent.score) {
+          stats.topStudent = { name: student.name, score: fAvg };
+        }
+      } else {
+        stats.final.incomplete.push({
+          name: student.name,
+          className: studentClassName,
+          sem1: hasSem1Grades ? s1Total : null,
+          sem2: hasSem2Grades ? s2Total : null,
+          final: null
+        });
+      }
+    });
+
+    return stats;
+  }, [safeStudents, safeClasses, analyticsGrade, analyticsClass, assessmentTools]);
 
   const renderProgressBar = (count: number, total: number, colorClass: string, label: string) => {
       const percentage = total > 0 ? Math.round((count / total) * 100) : 0;
@@ -2599,11 +3925,17 @@ if (hasSem1Grades && hasSem2Grades) {
 
               <div className="space-y-4">
                 <div className="flex gap-2 overflow-x-auto pb-1 no-scrollbar">
+                  <button
+                    onClick={() => { setAnalyticsGrade('all'); setAnalyticsClass('all'); }}
+                    className={`px-4 py-2 text-xs font-bold rounded-xl border whitespace-nowrap transition-all ${analyticsGrade === 'all' ? 'bg-indigo-600 text-white border-indigo-600 backdrop-blur-sm' : 'bg-bgSoft text-textSecondary border-borderColor hover:bg-bgCard backdrop-blur-sm'}`}
+                  >
+                    جميع شعب المعلم
+                  </button>
                   {availableGrades.map(g => (
                     <button
                       key={g}
                       onClick={() => { setAnalyticsGrade(g); setAnalyticsClass('all'); }}
-                      className={`px-4 py-2 text-xs font-bold rounded-xl border transition-all ${analyticsGrade === g ? 'bg-indigo-600 text-white border-indigo-600 backdrop-blur-sm' : 'bg-bgSoft text-textSecondary border-borderColor hover:bg-bgCard backdrop-blur-sm'}`}
+                      className={`px-4 py-2 text-xs font-bold rounded-xl border whitespace-nowrap transition-all ${analyticsGrade === g ? 'bg-indigo-600 text-white border-indigo-600 backdrop-blur-sm' : 'bg-bgSoft text-textSecondary border-borderColor hover:bg-bgCard backdrop-blur-sm'}`}
                     >
                       {t('gradePrefix')} {g}
                     </button>
@@ -2611,7 +3943,9 @@ if (hasSem1Grades && hasSem2Grades) {
                 </div>
 
                 <select value={analyticsClass} onChange={(e) => setAnalyticsClass(e.target.value)} className="w-full p-4 border rounded-2xl font-bold outline-none transition-colors text-sm bg-bgCard border-borderColor text-textPrimary focus:border-indigo-600 backdrop-blur-md">
-                  <option value="all" className="bg-bgCard text-textPrimary">{t('allClassesInGrade').split(' ')[0]}</option>
+                  <option value="all" className="bg-bgCard text-textPrimary">
+                    {analyticsGrade === 'all' ? 'جميع شعب المعلم' : `${t('allClassesInGrade')} (${analyticsGrade})`}
+                  </option>
                   {getClassesForGrade(analyticsGrade).map(c => <option key={c} value={c} className="bg-bgCard text-textPrimary">{c}</option>)}
                 </select>
               </div>
@@ -2637,6 +3971,146 @@ if (hasSem1Grades && hasSem2Grades) {
                               <p className="text-sm font-black text-amber-900 truncate">{analyticsData.topStudent.name}</p>
                           </div>
                       </div>
+
+                      {/* لوحة نسبة انتشار الإتقان في الامتحان النهائي (الجدول 8) على مستويين */}
+                      {analyticsData.mastery && (() => {
+                        const masteryView = analyticsData.mastery[analyticsDetailTab] || analyticsData.mastery.final;
+                        const scopeBucket = masteryView?.currentScope;
+                        const allBucket = masteryView?.allClasses;
+                        const classRows = masteryView?.byClass || [];
+                        if (!scopeBucket || !allBucket) return null;
+
+                        return (
+                          <div className="border border-borderColor bg-bgCard p-4 md:p-5 rounded-2xl shadow-sm space-y-4">
+                            <div className="flex flex-col md:flex-row md:items-center justify-between gap-2 border-b border-borderColor pb-3">
+                              <h4 className="font-black text-sm text-textPrimary">
+                                نسبة انتشار الإتقان في الامتحان النهائي (≥ {analyticsData.mastery.threshold} درجة) — الجدول (8)
+                              </h4>
+                              <span className="text-[11px] font-bold text-textSecondary">
+                                {analyticsDetailTab === 'sem1'
+                                  ? t('firstSemesterWord')
+                                  : analyticsDetailTab === 'sem2'
+                                    ? t('secondSemesterWord')
+                                    : t('finalResultShort')}
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                              <div
+                                className="rounded-2xl p-4 border-2 flex items-center justify-between gap-3"
+                                style={{
+                                  backgroundColor: scopeBucket.judgment.softBgHex,
+                                  borderColor: scopeBucket.judgment.borderHex
+                                }}
+                              >
+                                <div>
+                                  <p className="text-[11px] font-bold text-slate-700">
+                                    {analyticsClass === 'all'
+                                      ? (analyticsGrade === 'all' ? 'جميع شعب المعلم' : `جميع شعب الصف ${analyticsGrade}`)
+                                      : `شعبة (${analyticsClass})`}
+                                  </p>
+                                  <p className="text-2xl font-black mt-0.5" style={{ color: scopeBucket.judgment.softTextHex }}>
+                                    {scopeBucket.rate}%
+                                  </p>
+                                  <p className="text-[11px] font-bold text-slate-600">
+                                    المتقنون: {scopeBucket.masteredCount} من {scopeBucket.totalStudents} طالب
+                                  </p>
+                                </div>
+                                <div className="text-center shrink-0">
+                                  <span
+                                    className="inline-block px-3 py-1.5 rounded-xl text-xs font-black shadow-sm"
+                                    style={{
+                                      backgroundColor: scopeBucket.judgment.bgHex,
+                                      color: scopeBucket.judgment.textHex
+                                    }}
+                                  >
+                                    {scopeBucket.judgment.label}
+                                  </span>
+                                  <p className="text-[10px] font-black text-slate-700 mt-1">
+                                    الرمز: {scopeBucket.judgment.code}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div
+                                className="rounded-2xl p-4 border-2 flex items-center justify-between gap-3"
+                                style={{
+                                  backgroundColor: allBucket.judgment.softBgHex,
+                                  borderColor: allBucket.judgment.borderHex
+                                }}
+                              >
+                                <div>
+                                  <p className="text-[11px] font-bold text-slate-700">
+                                    المستوى الكلي (جميع شعب المعلم)
+                                  </p>
+                                  <p className="text-2xl font-black mt-0.5" style={{ color: allBucket.judgment.softTextHex }}>
+                                    {allBucket.rate}%
+                                  </p>
+                                  <p className="text-[11px] font-bold text-slate-600">
+                                    المتقنون: {allBucket.masteredCount} من {allBucket.totalStudents} طالب
+                                  </p>
+                                </div>
+                                <div className="text-center shrink-0">
+                                  <span
+                                    className="inline-block px-3 py-1.5 rounded-xl text-xs font-black shadow-sm"
+                                    style={{
+                                      backgroundColor: allBucket.judgment.bgHex,
+                                      color: allBucket.judgment.textHex
+                                    }}
+                                  >
+                                    {allBucket.judgment.label}
+                                  </span>
+                                  <p className="text-[10px] font-black text-slate-700 mt-1">
+                                    الرمز: {allBucket.judgment.code}
+                                  </p>
+                                </div>
+                              </div>
+                            </div>
+
+                            {classRows.length > 0 && (
+                              <div className="overflow-x-auto">
+                                <table className="w-full text-xs border-collapse">
+                                  <thead>
+                                    <tr className="bg-bgSoft text-textSecondary border-b border-borderColor">
+                                      <th className="p-2 text-right font-black">الشعبة</th>
+                                      <th className="p-2 text-center font-black">المتقنون / الكل</th>
+                                      <th className="p-2 text-center font-black">نسبة الإتقان</th>
+                                      <th className="p-2 text-center font-black">الرمز</th>
+                                      <th className="p-2 text-center font-black">الحكم</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {classRows.map((row: any) => (
+                                      <tr
+                                        key={row.className}
+                                        className={`border-b border-borderColor/60 ${analyticsClass === row.className ? 'bg-indigo-50/70 font-black' : ''}`}
+                                      >
+                                        <td className="p-2 font-bold text-textPrimary">{row.className}</td>
+                                        <td className="p-2 text-center font-bold text-textSecondary">
+                                          {row.masteredCount} / {row.totalStudents}
+                                        </td>
+                                        <td className="p-2 text-center font-black text-textPrimary">{row.rate}%</td>
+                                        <td className="p-2 text-center font-black text-textPrimary">{row.judgment.code}</td>
+                                        <td className="p-2 text-center">
+                                          <span
+                                            className="inline-block px-2.5 py-0.5 rounded-lg text-[10px] font-black"
+                                            style={{
+                                              backgroundColor: row.judgment.bgHex,
+                                              color: row.judgment.textHex
+                                            }}
+                                          >
+                                            {row.judgment.label}
+                                          </span>
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
 
                       {/* الرسومات البيانية */}
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-4">
